@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>限界半径比シミュレーター</title>
+<meta name="claude:search" content="イオン結晶の限界半径比を学ぶ3Dシミュレーション。配位数と半径比を変えると、陰イオンどうしがぶつかって反発したり、陽イオンと接したりする様子を回転しながら観察できる。化学の授業向け。">
+<style>
+:root{--bg:#eef2f6;--panel:#fff;--ink:#172433;--sub:#586879;--line:#cbd5df;--ac:#1e63c4;--ok:#137a4b;--ng:#c3342b;color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#101a26;--panel:#182535;--ink:#e8eef5;--sub:#9fb0c2;--line:#31445a;--ac:#6ea8ff;--ok:#54d097;--ng:#ff7b70;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#101a26;--panel:#182535;--ink:#e8eef5;--sub:#9fb0c2;--line:#31445a;--ac:#6ea8ff;--ok:#54d097;--ng:#ff7b70;color-scheme:dark}
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.7 system-ui,"Hiragino Sans","Noto Sans JP",sans-serif}
+main{max-width:960px;margin:auto;padding:16px;display:grid;gap:16px;grid-template-columns:1.1fr 1fr}
+h1{grid-column:1/-1;margin:0;font-size:22px}
+@media(max-width:700px){main{grid-template-columns:1fr}}
+section{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;min-width:0}
+canvas{width:100%;aspect-ratio:1;display:block;touch-action:none;cursor:grab}
+button,select{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:4px 10px;cursor:pointer;max-width:100%}
+button[aria-pressed="true"]{background:var(--ac);border-color:var(--ac);color:var(--panel)}
+.row{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 12px}
+input[type=range]{width:100%;accent-color:var(--ac)}
+#ratio{font-size:34px;font-weight:700;font-variant-numeric:tabular-nums}
+#state{font-weight:700;font-size:17px}
+#scale{position:relative;height:26px;margin:0 8px}
+#scale i{position:absolute;top:0;font:12px/1.3 sans-serif;border-left:2px solid var(--sub);padding-left:3px;color:var(--sub)}
+.key{color:var(--sub);font-size:13px}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+td,th{border-bottom:1px solid var(--line);padding:3px;text-align:center}
+tr.on{color:var(--ac);font-weight:700}
+</style></head><body><main>
+<h1>限界半径比シミュレーター</h1>
+<section>
+<canvas id="c" width="480" height="480" aria-label="イオン配置の3Dモデル。ドラッグで回転"></canvas>
+<div class="row"><button id="go">イオンをもう一度集める</button><button id="small" aria-pressed="false">すき間を見る</button><button id="spin" aria-pressed="false">自動回転</button></div>
+<div class="row"><button data-v="0,0">正面</button><button data-v="0,1.5708">上から</button><button data-v="0.6,-0.45">斜め</button><button id="cut" aria-pressed="false">断面で見る</button><button id="lap" aria-pressed="false">重なりで見せる</button></div>
+<label>拡大<input id="zoom" type="range" min="0.6" max="4" step="0.1" value="1.6"></label>
+<label>切る位置(左は奥、右は手前)<input id="depth" type="range" min="-1" max="1" step="0.02" value="0"></label>
+<div class="key">緑の球は陰イオン、橙の球は陽イオン。赤い部分は陰イオンどうしの接触や重なり、青い部分は陽イオンと陰イオンの接触です。ドラッグで回転できます。</div>
+</section>
+<section>
+<div>配位数</div><div class="row" id="cns"></div>
+<div class="row"><button id="auto" aria-pressed="true">配位数を自動で変える</button></div>
+<label for="r">陰イオンの大きさ(陽イオンは r⁺=100 で固定)</label>
+<input id="r" type="range" min="1" max="6.9" step="0.001" value="1.773">
+<div id="size"></div>
+<div>半径比 r⁺/r⁻</div><div id="ratio"></div>
+<div class="row"><button id="lim">限界ちょうどにする</button><select id="ex" aria-label="物質の例"><option value="">物質の例を選ぶ</option></select></div>
+<div id="state" aria-live="polite"></div>
+<p id="why"></p>
+<table><thead><tr><th>配位数</th><th>形</th><th>限界半径比</th></tr></thead><tbody id="tb"></tbody></table>
+<p class="key">半径比のきまりは目安です。実際の結晶には、KCl(0.76でも6配位)やLiI(0.35でも6配位)のような例外があります。</p>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const s3=1/Math.sqrt(3);
+const G={
+2:{n:"直線",lim:0,p:[[1,0,0],[-1,0,0]]},
+3:{n:"正三角形",lim:2/Math.sqrt(3)-1,p:[[0,1,0],[.866,-.5,0],[-.866,-.5,0]]},
+4:{n:"正四面体",lim:Math.sqrt(1.5)-1,p:[[1,1,1],[1,-1,-1],[-1,1,-1],[-1,-1,1]].map(v=>v.map(x=>x*s3))},
+6:{n:"正八面体",lim:Math.SQRT2-1,p:[[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]]},
+8:{n:"立方体",lim:Math.sqrt(3)-1,p:[]}};
+for(const x of[-1,1])for(const y of[-1,1])for(const z of[-1,1])G[8].p.push([x*s3,y*s3,z*s3]);
+G[12]={n:"立方八面体",lim:1,p:[]};
+for(const x of[-1,1])for(const y of[-1,1])G[12].p.push(...[[x,y,0],[x,0,y],[0,x,y]].map(v=>v.map(n=>n*Math.SQRT1_2)));
+const VIEW={2:[0,0],3:[0,0],4:[.7854,0],6:[0,0],8:[.7854,0],12:[-.7854,.6155]};
+const on=id=>$(id).getAttribute("aria-pressed")=="true";
+let CUT=1e9;
+function look(){[yaw,pit]=VIEW[cn];$("depth").value=0}
+let cn=6,r=.564,d=3,v=0,yaw=.5,pit=-.35,drag=null,flash=0,t=0;
+const calm=matchMedia("(prefers-reduced-motion: reduce)").matches;
+const dmin=()=>G[cn].lim+1, target=()=>on("lap")?r+1:Math.max(r+1,dmin());
+let A=[],out=[],wait=0;
+const isAuto=()=>$("auto").getAttribute("aria-pressed")=="true";
+const desired=()=>[12,8,6,4,3].find(k=>r>=G[k].lim-.002)||2;
+function setAuto(on){$("auto").setAttribute("aria-pressed",on);wait=0}
+function gather(){A.forEach(a=>{a.e=calm?0:2.5;a.v=0})}
+function setCN(k){
+ const old=A;cn=k;wait=0;
+ A=G[k].p.map(u=>{
+  if(!old.length)return{u:u.slice(),tu:u,e:calm?0:2.5,v:0};
+  const dp=a=>a.u[0]*u[0]+a.u[1]*u[1]+a.u[2]*u[2];
+  let best=0;old.forEach((a,i)=>{if(dp(a)>dp(old[best]))best=i});
+  const a=old.splice(best,1)[0];a.tu=u;return a});
+ for(const a of old)out.push({u:a.u,dist:d+a.e,life:70});
+ if(on("cut"))look();
+ ui();
+}
+for(const k in G){
+ const b=document.createElement("button");b.textContent=k+"配位";b.dataset.k=k;
+ b.onclick=()=>{setAuto(false);setCN(+k)};$("cns").append(b);
+ $("tb").insertAdjacentHTML("beforeend",`<tr data-k="${k}"><td>${k}</td><td>${G[k].n}</td><td>${G[k].lim.toFixed(3)}</td></tr>`);
+}
+[["ZnS(Zn²⁺ 60 / S²⁻ 184 pm)",4,60/184],["NaCl(Na⁺ 102 / Cl⁻ 181 pm)",6,102/181],["CsCl(Cs⁺ 174 / Cl⁻ 181 pm)",8,174/181],["例外 KCl(K⁺ 138 / Cl⁻ 181 pm)",6,138/181],["例外 LiI(Li⁺ 76 / I⁻ 220 pm)",6,76/220]].forEach(e=>{
+ const o=new Option(e[0],e[1]+","+e[2]);$("ex").add(o)});
+function ui(){
+ $("r").value=1/r;$("ratio").textContent=r.toFixed(3);$("size").textContent="r⁻ = "+Math.round(100/r)+"(現在 "+cn+"配位)";
+ const L=G[cn].lim,df=r-L;
+ for(const b of $("cns").children)b.setAttribute("aria-pressed",b.dataset.k==cn);
+ for(const tr of $("tb").rows)tr.className=tr.dataset.k==cn?"on":"";
+ let s,w,c="var(--ok)";
+ if(Math.abs(df)<.003){s="限界:すべてが接している";w="陰イオンどうしも、陽イオンと陰イオンも接しています。これが限界半径比です。"}
+ else if(df>0){s="安定:陰イオンどうしは離れている";w="陽イオンが十分に大きいので、陰イオンは陽イオンに接したまま、互いにぶつかりません。";
+  const up=[3,4,6,8,12].filter(k=>k>cn&&r>=G[k].lim).pop();if(up)w+=` この大きさなら${up}配位も可能で、より多くの陰イオンと引き合えます。`}
+ else{s="不安定:陰イオンどうしがぶつかる";c="var(--ng)";w="陽イオンが小さすぎて、陰イオンどうしが先に接してぶつかるため、この配位数では並べません。配位数を減らす必要があります。"}
+ $("state").textContent=s;$("state").style.color=c;$("why").textContent=w;
+}
+document.querySelectorAll("[data-v]").forEach(b=>b.onclick=()=>{[yaw,pit]=b.dataset.v.split(",").map(Number);$("spin").setAttribute("aria-pressed",false)});
+$("lap").onclick=()=>{$("lap").setAttribute("aria-pressed",!on("lap"));ui()};
+$("cut").onclick=()=>{$("cut").setAttribute("aria-pressed",!on("cut"));if(on("cut")){look();$("spin").setAttribute("aria-pressed",false)}};
+$("c").addEventListener("wheel",e=>{e.preventDefault();$("zoom").value=+$("zoom").value-Math.sign(e.deltaY)*.2},{passive:false});
+$("r").oninput=e=>{r=e.target.value<1.02?1:1/e.target.value;$("ex").value="";ui()};
+$("auto").onclick=()=>{setAuto(!isAuto());ui()};
+$("lim").onclick=()=>{if(cn>2){r=G[cn].lim;gather();ui()}};
+$("ex").onchange=e=>{if(!e.target.value)return;const[a,b]=e.target.value.split(",");setAuto(false);r=+b;setCN(+a);gather()};
+$("go").onclick=gather;
+for(const id of["small","spin"])$(id).onclick=e=>e.target.setAttribute("aria-pressed",e.target.getAttribute("aria-pressed")!="true");
+const cv=$("c"),g=cv.getContext("2d"),W=480,img=g.createImageData(W,W),zb=new Float32Array(W*W);
+cv.onpointerdown=e=>{drag=[e.clientX,e.clientY];cv.setPointerCapture(e.pointerId)};
+cv.onpointerup=cv.onpointercancel=()=>drag=null;
+cv.onpointermove=e=>{if(!drag)return;yaw+=(e.clientX-drag[0])*.01;pit+=(e.clientY-drag[1])*.01;drag=[e.clientX,e.clientY]};
+function rot([x,y,z]){const a=Math.cos(yaw),b=Math.sin(yaw),c=Math.cos(pit),s=Math.sin(pit);const X=a*x+b*z,Z=a*z-b*x;return[X,c*y-s*Z,s*y+c*Z]}
+function ball(p,R,col,S){
+ const cx=W/2+p[0]*S,cy=W/2-p[1]*S,q=R*S,cz=p[2]*S;
+ for(let y=Math.max(0,cy-q|0);y<Math.min(W,cy+q+1);y++)for(let x=Math.max(0,cx-q|0);x<Math.min(W,cx+q+1);x++){
+  const dx=x-cx,dy=y-cy,h=q*q-dx*dx-dy*dy;if(h<0)continue;
+  const z=Math.sqrt(h),i=y*W+x;if(cz-z>CUT)continue;
+  const flat=cz+z>CUT,top=flat?CUT:cz+z;if(top<=zb[i])continue;zb[i]=top;
+  const rim=flat&&Math.hypot(dx,dy)>Math.sqrt(q*q-(CUT-cz)**2)-2;
+  const l=flat?1:.3+.7*Math.max(0,(-.4*dx-.5*dy+.77*z)/q),edge=(flat?rim:z/q<.22)?.55:1;
+  const hit=HIT.find(h=>(x-h[0])**2+(y-h[1])**2+(top-h[2])**2<h[3]),c=hit?hit[4]:col;
+  for(let k=0;k<3;k++)img.data[i*4+k]=c[k]*l*edge;
+  img.data[i*4+3]=255;
+ }
+}
+// 陰イオン2個が重なる部分を赤く塗る
+function tint(an,q,cat,qc,S){
+ const P=p=>[W/2+p[0]*S,W/2-p[1]*S,p[2]*S],C=P(cat),A2=an.map(P);
+ for(let i=0;i<A2.length;i++)for(let m=i+1;m<A2.length;m++){
+  const a=A2[i],b=A2[m];
+  if(Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2])>2*q-1)continue;
+  for(let y=Math.max(0,Math.max(a[1],b[1])-q|0);y<Math.min(W,Math.min(a[1],b[1])+q+1);y++)
+  for(let x=Math.max(0,Math.max(a[0],b[0])-q|0);x<Math.min(W,Math.min(a[0],b[0])+q+1);x++){
+   const ha=q*q-(x-a[0])**2-(y-a[1])**2,hb=q*q-(x-b[0])**2-(y-b[1])**2;
+   if(ha<0||hb<0)continue;
+   const lo=Math.max(a[2]-Math.sqrt(ha),b[2]-Math.sqrt(hb)),hi=Math.min(a[2]+Math.sqrt(ha),b[2]+Math.sqrt(hb));
+   if(lo>=hi)continue;
+   if(on("cut")){if(CUT<lo||CUT>hi)continue}
+   else{const hc=qc*qc-(x-C[0])**2-(y-C[1])**2;if(hc>0&&C[2]+Math.sqrt(hc)>hi)continue}
+   const j=(y*W+x)*4;img.data[j]=225;img.data[j+1]=50;img.data[j+2]=45;img.data[j+3]=255;
+  }
+ }
+}
+let HIT=[]; // 陽イオンと陰イオンの接点
+function frame(){
+ t++;
+ const bump=r<G[cn].lim-.003;
+ if(isAuto()&&desired()!=cn){if(++wait>(desired()<cn?100:20))setCN(desired())}else wait=0;
+ d+=(target()-d)*.15;
+ for(const a of A){
+  a.v-=.004;a.e+=a.v;
+  if(a.e<=0){a.e=0;if(a.v<-.02){a.v*=bump?-.6:-.3;flash=20}else a.v=0}
+  const flip=a.u[0]*a.tu[0]+a.u[1]*a.tu[1]+a.u[2]*a.tu[2]<-.99?.05:0;
+  const u=a.u.map((x,n)=>x+(a.tu[n]-x)*.08+(n==1?flip:0)),l=Math.hypot(...u);a.u=u.map(x=>x/l);
+ }
+ if(wait&&bump)flash=12;
+ if($("spin").getAttribute("aria-pressed")=="true"&&!drag)yaw+=.008;
+ img.data.fill(0);zb.fill(-1e9);
+ const small=$("small").getAttribute("aria-pressed")=="true",k=small?.45:1;
+ const S=16/r*$("zoom").value; // 陰イオンを変えても陽イオンは同じ大きさ
+ CUT=on("cut")?$("depth").value*d*S+.5:1e9;
+ const shake=wait&&bump&&!calm?Math.sin(t*1.3)*.05:0;
+ const an=A.map(a=>rot(a.u.map(x=>x*(d+a.e+shake))));
+ out=out.filter(o=>o.life-->0);
+ out.forEach(o=>{o.dist+=.07;ball(rot(o.u.map(x=>x*o.dist)),k,[120,160,140],S)});
+ // すき間があるとき、陽イオンは中で揺れる
+ const gap=d-1-r,j=calm||gap<.003?0:gap*.7;
+ const cat=rot([Math.sin(t*.09)*j,Math.sin(t*.13)*j*.6,Math.cos(t*.11)*j*.4]);
+ HIT=Math.abs(d-1-r)<.01?an.filter((p,i)=>A[i].e<.03).map(p=>{const f=r/d*S;return[W/2+p[0]*f,W/2-p[1]*f,p[2]*f,(r*k*S*.28)**2,[40,115,255]]}):[];
+ // 陰イオンどうしの接点は赤
+ an.forEach((a,i)=>an.slice(i+1).forEach(b=>{if(Math.abs(Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2])-2)<.02)HIT.push([W/2+(a[0]+b[0])/2*S,W/2-(a[1]+b[1])/2*S,(a[2]+b[2])/2*S,(r*k*S*.35)**2,[225,50,45]])}));
+ an.forEach(p=>ball(p,k,[70,190,125],S));ball(cat,r*k,[245,150,45],S);
+ tint(an,k*S,cat,r*k*S,S);
+ g.putImageData(img,0,0);
+ if(small&&!on("cut")){g.strokeStyle="#8899aa";g.lineWidth=1.5}
+ const edge=2*d/dmin();
+ for(let i=0;i<an.length;i++)for(let m=i+1;m<an.length;m++){
+  const a=an[i],b=an[m],len=Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]);
+  if(len>edge*1.01)continue;
+  if(small&&!on("cut")){g.strokeStyle=len<1.99?"#e0352b":"#8899aa";g.beginPath();g.moveTo(W/2+a[0]*S,W/2-a[1]*S);g.lineTo(W/2+b[0]*S,W/2-b[1]*S);g.stroke()}
+ }
+ if(flash)flash--;
+ requestAnimationFrame(frame);
+}
+setCN(6);frame();
+</script></body></html>
